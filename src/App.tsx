@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Workbench, PlaybackController } from './core/workbench';
+import { SymmetryController } from './core/symmetry-store';
 import { serializeExperiment, parseExperiment, downloadTextFile } from './core/codec';
 import { idbStore, AUTOSAVE_KEY, buildSavedMeta } from './storage/idb';
 import { countLive } from './core/patterns';
@@ -11,13 +12,15 @@ import { MetricsPanel } from './components/MetricsPanel';
 import { BenchPanel } from './components/BenchPanel';
 import { VerifyPanel } from './components/VerifyPanel';
 import { LibraryPanel } from './components/LibraryPanel';
+import { SymmetryPanel } from './components/SymmetryPanel';
 import {
-  IconSave, IconDownload, IconUpload, IconSearch, IconChart, IconBolt, IconFlask, IconDb,
+  IconSave, IconDownload, IconUpload, IconSearch, IconChart, IconBolt, IconFlask, IconDb, IconSymmetry,
 } from './components/icons';
 import type { Tool, RightTab, ToastMsg } from './ui/types';
 
 const TABS: Array<{ id: RightTab; label: string; icon: React.ReactNode }> = [
   { id: 'inspect', label: '格子检视', icon: <IconSearch width={15} height={15} /> },
+  { id: 'symmetry', label: '对称压缩', icon: <IconSymmetry width={15} height={15} /> },
   { id: 'telemetry', label: '实时遥测', icon: <IconChart width={15} height={15} /> },
   { id: 'bench', label: '性能基准', icon: <IconBolt width={15} height={15} /> },
   { id: 'verify', label: '验证核查', icon: <IconFlask width={15} height={15} /> },
@@ -38,12 +41,19 @@ export default function App() {
   if (!pbRef.current) pbRef.current = new PlaybackController(wb);
   const playback = pbRef.current;
 
+  // 环面对称压缩控制器（与 wb 同生命周期的单例 store；自带订阅快照）。
+  const symRef = useRef<SymmetryController | null>(null);
+  if (!symRef.current) symRef.current = new SymmetryController();
+  const sym = symRef.current;
+
   // 订阅 Workbench 单调修订号：任何步进/分支/游标/版本变更都触发重渲染。
   useSyncExternalStore(wb.subscribe, () => wb.versions.revision);
+  // 订阅对称控制器版本：商步进/选择/着色/批量进度/同步重建都触发重渲染。
+  useSyncExternalStore(sym.subscribe, () => sym.version);
 
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(12);
-  const [tool, setTool] = useState<Tool>('brush');
+  const [tool, setToolState] = useState<Tool>('brush');
   const [brushSize, setBrushSize] = useState(1);
   const [inspect, setInspect] = useState<{ x: number; y: number } | null>(null);
   const [rightTab, setRightTab] = useState<RightTab>('inspect');
@@ -51,6 +61,18 @@ export default function App() {
   const [libTick, setLibTick] = useState(0);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const toastSeq = useRef(0);
+
+  // 工具切换：离开「检视」时取消对称点选模式（点选依赖检视式点按流程）。
+  const setTool = useCallback((t: Tool) => {
+    setToolState(t);
+    if (t !== 'inspect') sym.setPicking(false);
+  }, [sym]);
+
+  // 每次 Workbench 修订后对齐对称会话：新初态重建商、规则变化复用证明重开、非环面撤资格。
+  const wbRevision = wb.versions.revision;
+  useEffect(() => {
+    sym.sync(wb);
+  }, [wbRevision, sym, wb]);
 
   const notify = useCallback((kind: ToastMsg['kind'], text: string) => {
     const id = ++toastSeq.current;
@@ -66,6 +88,23 @@ export default function App() {
     playback.pause();
     setPlaying(false);
   }, [playback]);
+
+  // 画布任何按下：先停主播放，也停对称商自动播放/批量（编辑前先停，杜绝旧商套新图）。
+  const handleCanvasInteractionStart = useCallback(() => {
+    pausePlayback();
+    sym.pause();
+  }, [pausePlayback, sym]);
+
+  const handleSymPickCell = useCallback((cell: { x: number; y: number }): boolean => {
+    if (!sym.picking) return false;
+    sym.selectCell(cell);
+    return true;
+  }, [sym]);
+
+  const handleStartSymPick = useCallback(() => {
+    setTool('inspect');
+    sym.setPicking(true);
+  }, [setTool, sym]);
 
   const handlePlayToggle = useCallback(() => {
     if (playback.playing) {
@@ -334,7 +373,11 @@ export default function App() {
             <div className="canvas-card-head">
               <div className="canvas-title">
                 像素视图
-                <span className="mono muted"> {run.config.width}×{run.config.height} · 第 {run.cursor} 代</span>
+                {sym.session && sym.enabled && run.config.boundary === 'torus' ? (
+                  <span className="mono muted"> {run.config.width}×{run.config.height} · 对称商第 {sym.session.cursor} 代（展开完整世界，R={sym.session.plan.repCount}）</span>
+                ) : (
+                  <span className="mono muted"> {run.config.width}×{run.config.height} · 第 {run.cursor} 代</span>
+                )}
               </div>
               <div className="canvas-legend">
                 <span><i className="dot dot-live" />活格</span>
@@ -348,7 +391,9 @@ export default function App() {
               brushSize={brushSize}
               inspect={inspect}
               onInspect={setInspect}
-              onInteractionStart={pausePlayback}
+              onInteractionStart={handleCanvasInteractionStart}
+              sym={sym}
+              onCellTap={handleSymPickCell}
             />
           </div>
           <PlaybackBar
@@ -380,6 +425,15 @@ export default function App() {
           </nav>
           <div className="tab-body">
             {rightTab === 'inspect' && <Inspector wb={wb} inspect={inspect} />}
+            {rightTab === 'symmetry' && (
+              <SymmetryPanel
+                wb={wb}
+                sym={sym}
+                notify={notify}
+                pausePlayback={pausePlayback}
+                onStartPick={handleStartSymPick}
+              />
+            )}
             {rightTab === 'telemetry' && <MetricsPanel wb={wb} />}
             {rightTab === 'bench' && <BenchPanel />}
             {rightTab === 'verify' && <VerifyPanel />}

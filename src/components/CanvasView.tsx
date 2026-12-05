@@ -1,9 +1,10 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import type { Workbench, DrawStats } from '../core/workbench';
+import type { SymmetryController } from '../core/symmetry-store';
 import { resolveNeighbor } from '../core/engine';
 import { paintBrush, paintLine, paintRect, clampInt } from '../core/edit';
 import type { CellGrid } from '../core/types';
-import { paintGridToContext, paintOverlays } from '../render/canvasRender';
+import { paintGridToContext, paintOverlays, paintSymmetryView } from '../render/canvasRender';
 import type { Tool } from '../ui/types';
 
 interface Cell {
@@ -34,6 +35,10 @@ interface CanvasViewProps {
   onInspect: (cell: Cell | null) => void;
   /** 任何画布按下都先暂停播放（编辑前先停播，避免新分支与播放竞争）。 */
   onInteractionStart: () => void;
+  /** 环面对称压缩控制器（启用且有会话时画布渲染商展开/着色视图）。 */
+  sym: SymmetryController;
+  /** 检视点按的优先拦截：对称点选模式返回 true 表示已消费，不再打开普通检视。 */
+  onCellTap?: (cell: Cell) => boolean;
 }
 
 /**
@@ -41,7 +46,7 @@ interface CanvasViewProps {
  * 显示网格始终来自 wb 当前显示代；拖拽中的笔画先画在草稿副本上，
  * 指针抬起时由 Workbench.commitEdit 一次性提交为新初态分支（整笔一个撤销点）。
  */
-export function CanvasView({ wb, tool, brushSize, inspect, onInspect, onInteractionStart }: CanvasViewProps) {
+export function CanvasView({ wb, tool, brushSize, inspect, onInspect, onInteractionStart, sym, onCellTap }: CanvasViewProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [view, setView] = useState<ViewSize>({ cssW: 512, cssH: 512, cell: 1 });
@@ -107,8 +112,42 @@ export function CanvasView({ wb, tool, brushSize, inspect, onInspect, onInteract
       canvas.width = targetW;
       canvas.height = targetH;
     }
-    const shown = draftRef.current ?? wb.displayedGrid;
-    const stats = paintGridToContext(ctx, shown, { width: W, height: H, cell: view.cell });
+    const symActive =
+      !draftRef.current && !!sym.session && sym.enabled && run.config.boundary === 'torus';
+    const shown = draftRef.current ?? (symActive ? sym.session!.expandCurrent().grid : wb.displayedGrid);
+
+    let stats: { renderMs: number; pixelsWritten: number; rgbaBytes: number };
+    let symOverlay = null;
+    if (symActive && sym.session) {
+      const sess = sym.session;
+      const plan = sess.plan;
+      const selRep = sym.selectedRepId;
+      stats = paintSymmetryView(ctx, {
+        width: W,
+        height: H,
+        cell: view.cell,
+        mode: sym.viewMode,
+        grid: shown,
+        plan,
+        q: sess.q,
+        selectedRep: selRep,
+      });
+      const selRepCoord = selRep >= 0 ? plan.repCoords[selRep] : null;
+      symOverlay = {
+        mode: sym.viewMode,
+        repCount: plan.repCount,
+        repCoords: plan.repCoords,
+        selectedCell: sym.selectedCell,
+        selectedRepCoord: selRepCoord ? { x: selRepCoord[0], y: selRepCoord[1] } : null,
+        neighborSlots:
+          selRep >= 0
+            ? plan.adjSlotDetail[selRep].map((d) => ({ x: d.nx, y: d.ny }))
+            : undefined,
+        blockPeriod: { px: plan.proof.periodX, py: plan.proof.periodY },
+      };
+    } else {
+      stats = paintGridToContext(ctx, shown, { width: W, height: H, cell: view.cell });
+    }
 
     const inspectNeighbors = inspect
       ? Array.from({ length: 8 }, (_, k) => {
@@ -127,6 +166,7 @@ export function CanvasView({ wb, tool, brushSize, inspect, onInspect, onInteract
       inspectNeighbors,
       rectPreview: rectRef.current,
       torus: run.config.boundary === 'torus',
+      sym: symOverlay,
     });
 
     const tele = wb.lastTelemetry;
@@ -234,7 +274,11 @@ export function CanvasView({ wb, tool, brushSize, inspect, onInspect, onInteract
     if (!d) return;
 
     if (d.mode === 'inspect') {
-      if (!d.moved) onInspect(d.start);
+      if (!d.moved) {
+        // 对称点选模式优先消费点按（选中轨道代表），否则走普通格子检视。
+        const handled = onCellTap?.(d.start) ?? false;
+        if (!handled) onInspect(d.start);
+      }
       return;
     }
 
@@ -289,17 +333,26 @@ export function CanvasView({ wb, tool, brushSize, inspect, onInspect, onInteract
         aria-label={`元胞画布 ${W}x${H}，当前工具：${tool}`}
       />
       <div className="canvas-hint">
-        {tool === 'inspect'
-          ? '检视工具：点击任意格查看上一代邻居与判定来源'
-          : tool === 'rect'
-            ? '矩形填充：按住拖拽框选，松开提交为新初态分支（Esc 取消）'
-            : tool === 'eraser'
-              ? '橡皮擦：拖动擦除，整笔结束后提交（Esc 取消）'
-              : '画笔：按住拖动整笔绘制，松开提交为新初态分支（Esc 取消）'}
+        {sym.picking
+          ? '对称点选：点击画布任意格，选中其轨道代表与八邻权重（再次点击面板按钮取消）'
+          : tool === 'inspect'
+            ? '检视工具：点击任意格查看上一代邻居与判定来源'
+            : tool === 'rect'
+              ? '矩形填充：按住拖拽框选，松开提交为新初态分支（Esc 取消）'
+              : tool === 'eraser'
+                ? '橡皮擦：拖动擦除，整笔结束后提交（Esc 取消）'
+                : '画笔：按住拖动整笔绘制，松开提交为新初态分支（Esc 取消）'}
       </div>
       {hover && (
         <div className="canvas-coords">
-          ({hover.x}, {hover.y}) · {wb.displayedGrid[hover.y * W + hover.x] ? '活' : '死'}
+          ({hover.x}, {hover.y}) ·{' '}
+          {sym.session && sym.enabled && run.config.boundary === 'torus'
+            ? sym.session.q[sym.session.plan.cellRep[hover.y * W + hover.x]]
+              ? '活（轨道代表值）'
+              : '死（轨道代表值）'
+            : wb.displayedGrid[hover.y * W + hover.x]
+              ? '活'
+              : '死'}
         </div>
       )}
     </div>

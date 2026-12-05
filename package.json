@@ -9,8 +9,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "verify": "tsx scripts/verify-core.ts",
+    "verify:sym": "tsx scripts/verify-symmetry.ts",
     "smoke:dom": "node --import tsx scripts/dom-smoke.tsx",
-    "check": "npm run build && npm run verify && npm run smoke:dom"
+    "check": "npm run build && npm run verify && npm run verify:sym && npm run smoke:dom"
   },
   "dependencies": {
     "react": "18.3.1",

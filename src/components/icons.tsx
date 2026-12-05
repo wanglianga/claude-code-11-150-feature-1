@@ -86,3 +86,37 @@ export const IconGrid = (p: P) => (
 export const IconBolt = (p: P) => (
   <svg {...base(p)}><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" /></svg>
 );
+export const IconSymmetry = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="8.2" strokeDasharray="3 3" />
+    <rect x="9" y="9" width="6" height="6" rx="1.2" fill="currentColor" stroke="none" />
+    <path d="M12 3.8v2.4M12 17.8v2.4M3.8 12h2.4M17.8 12h2.4" />
+  </svg>
+);
+export const IconOrbit = (p: P) => (
+  <svg {...base(p)}>
+    <ellipse cx="12" cy="12" rx="9" ry="4.2" transform="rotate(-24 12 12)" />
+    <circle cx="12" cy="12" r="2.1" fill="currentColor" stroke="none" />
+    <circle cx="19.6" cy="8.6" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="4.6" cy="15.4" r="1.5" fill="currentColor" stroke="none" />
+  </svg>
+);
+export const IconTarget = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="7.5" />
+    <circle cx="12" cy="12" r="2.6" />
+    <path d="M12 1.8v3M12 19.2v3M1.8 12h3M19.2 12h3" />
+  </svg>
+);
+export const IconStop = (p: P) => (
+  <svg {...base(p)}><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /></svg>
+);
+export const IconLayers = (p: P) => (
+  <svg {...base(p)}><path d="M12 3l9 5-9 5-9-5 9-5z" /><path d="M3 13l9 5 9-5" /></svg>
+);
+export const IconScale = (p: P) => (
+  <svg {...base(p)}><path d="M4 20V10" /><path d="M10 20V4" /><path d="M16 20v-7" /><path d="M22 20H2" /></svg>
+);
+export const IconRefresh = (p: P) => (
+  <svg {...base(p)}><path d="M20 11a8 8 0 10-2.3 6.3" /><path d="M20 4v7h-7" /></svg>
+);

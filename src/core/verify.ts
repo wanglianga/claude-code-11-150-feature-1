@@ -19,6 +19,7 @@ import { serializeExperiment, parseExperiment } from './codec';
 import { Workbench, PlaybackController } from './workbench';
 import { IdbStore, AUTOSAVE_KEY } from '../storage/idb';
 import { CONWAY_RULE, B0_EMPTY_RULE, runBenchmark, makeRandomHalf512Scenario } from './bench';
+import { runSymmetryChecks } from './symmetry-check';
 import type { BoundaryMode, CellGrid, Rule } from './types';
 
 export interface CheckResult {
@@ -485,6 +486,23 @@ export async function runVerification(onProgress?: (done: number, total: number,
         assert(!after.some((m) => m.id === 'idb-probe-run'), '删除后列表不应再含该实验');
         await store.deleteKv(AUTOSAVE_KEY);
         return 'experiments store 的 put/get/getAll/delete 与 kv autosave 全部往返成功（Node 下由 fake-indexeddb 驱动同一 IdbStore 类）。';
+      },
+    },
+    {
+      id: 'symmetry-quotient-independent-checker',
+      name: '环面对称商独立检查器：保持性/轨道/邻接重数/逐代全域对照/斜向1000代/B0/单格破坏/中止/重载',
+      fn: async () => {
+        const report = await runSymmetryChecks();
+        const failed = report.checks.filter((c) => !c.passed).map((c) => c.id);
+        assert(report.allPassed, `对称独立检查器存在失败子项：${failed.join(', ')}`);
+        const summary = report.checks.map((chk) => `${chk.passed ? '✓' : '✗'}${chk.id}`).join(' ');
+        const c = report.cost1000;
+        const cost = c
+          ? ` 斜向 64²×1000 代：商 R=${c.reps}、判代表 ${c.quotientJudgedCells.toLocaleString()} 格次/${c.quotientMs.toFixed(1)}ms，` +
+            `dense ${c.denseJudgedCells.toLocaleString()} 格次/${c.denseMs.toFixed(1)}ms，逐代展开 ${c.expandMs.toFixed(1)}ms` +
+            `（${c.expansionRgbaBytes.toLocaleString()} B RGBA），不一致代 ${c.mismatchGenerations.length}。`
+          : '';
+        return `独立检查器 ${report.checks.filter((chk) => chk.passed).length}/${report.checks.length} 子项全部通过（${summary}）。${cost}`;
       },
     },
   ];

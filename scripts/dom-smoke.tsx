@@ -47,7 +47,7 @@ async function main(): Promise<number> {
   // 1) 初始渲染
   const bodyText = document.body.textContent ?? '';
   check('顶栏标题渲染', bodyText.includes('元胞工作台'));
-  check('五个右侧标签页', document.querySelectorAll('.tab-btn').length === 5, `实际 ${document.querySelectorAll('.tab-btn').length}`);
+  check('六个右侧标签页', document.querySelectorAll('.tab-btn').length === 6, `实际 ${document.querySelectorAll('.tab-btn').length}`);
   check('规则代号初始 B3/S23', (document.querySelector('.rule-code-display')?.textContent ?? '').includes('B3/S23'), document.querySelector('.rule-code-display')?.textContent);
   check('Canvas 元素已挂载', !!document.querySelector('canvas.pixel-canvas'));
   check('版本向量芯片', bodyText.includes('初态 v') && bodyText.includes('epoch'));
@@ -109,13 +109,13 @@ async function main(): Promise<number> {
   click(buttonByText('运行全部核心核查'));
   let checkItems = 0;
   let failItems = 0;
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 160; i++) {
     await sleep(250);
     checkItems = document.querySelectorAll('.check-item').length;
     failItems = document.querySelectorAll('.check-fail').length;
-    if (checkItems >= 13) break;
+    if (checkItems >= 14) break;
   }
-  check('验证面板渲染 13 项核查', checkItems === 13, `items=${checkItems}`);
+  check('验证面板渲染 14 项核查（含对称独立检查器）', checkItems === 14, `items=${checkItems}`);
   check('浏览器内核查全部通过', failItems === 0, `fail=${failItems}; ${[...document.querySelectorAll('.check-fail .check-name')].map((e) => e.textContent).join('; ')}`);
 
   // 8) 保存到 IndexedDB → 实验库出现记录
@@ -136,6 +136,146 @@ async function main(): Promise<number> {
   click(buttonByText('撤销编辑'));
   await act(async () => { await sleep(60); });
   check('撤销后回到 B3/S23 父运行', (document.querySelector('.rule-code-display')?.textContent ?? '').includes('B3/S23'), document.querySelector('.rule-code-display')?.textContent);
+
+  // 11) 环面对称压缩：打开新标签 → 载入斜向样例 → 证明数字 → 着色/代表/八邻 →
+  //     画布点选轨道 → 面板内独立检查器 → 批量运行 → 导出 → 单格破坏重建。
+  click(buttonByText('对称压缩'));
+  await act(async () => { await sleep(80); });
+  check('对称面板已挂载', !!document.querySelector('.sym-panel'));
+  check('对称面板有启用按钮', (document.querySelector('.sym-panel')?.textContent ?? '').includes('启用对称压缩'));
+
+  // 11a) 载入题目斜向样例 64² (x-y mod 8 = 0)
+  click(buttonByText('斜向 64²'));
+  await act(async () => { await sleep(120); });
+  const symStatValue = (labelPart: string): string => {
+    const stats = [...document.querySelectorAll('.sym-panel .sym-stat')];
+    const el = stats.find((st) => (st.querySelector('.sym-stat-label')?.textContent ?? '').includes(labelPart));
+    if (!el) throw new Error(`找不到对称统计项「${labelPart}」；现有：${stats.map((s) => s.querySelector('.sym-stat-label')?.textContent).join(' | ')}`);
+    return (el.querySelector('.sym-stat-value')?.textContent ?? '').trim();
+  };
+  check('斜向样例轴周期 8×8', symStatValue('最小轴周期') === '8×8', symStatValue('最小轴周期'));
+  check('轴矩形块代表 64', symStatValue('轴矩形块代表') === '64', symStatValue('轴矩形块代表'));
+  check('全平移商代表 R=8', symStatValue('全平移轨道代表 R') === '8', symStatValue('全平移轨道代表 R'));
+  check('保持子群 |G|=512', symStatValue('保持子群') === '512', symStatValue('保持子群'));
+  check('面板展示平移逐格比较见证', (document.querySelector('.sym-panel')?.textContent ?? '').includes('实际逐格比较'));
+  check('生成元 chips 含 (1, 1)', !!document.querySelector('.sym-gen-chip') && [...document.querySelectorAll('.sym-gen-chip')].some((c) => (c.textContent ?? '').includes('(1, 1)')));
+
+  // 11b) 商单步恰好一代
+  click(buttonByTitle('商单步恰好一代'));
+  await act(async () => { await sleep(60); });
+  const symLabel1 = document.querySelector('.sym-panel .scrubber-label')?.textContent ?? '';
+  check('商单步后游标 1', /商游标 第\s*1\s*\/\s*0/.test(symLabel1) || /商游标 第\s*1\s*\/\s*1/.test(symLabel1), symLabel1);
+
+  // 11b-2) 规则改后重开运行但初态对称证明复用：点 B0 → 新规则分支，商游标回 0、R 仍 8；
+  //        再点 B0 关回 Conway（同样字节初态），供后续流程在 Conway 斜向会话上继续。
+  const symBRow = document.querySelectorAll('.count-toggle-row')[0];
+  const symBCounts = symBRow.querySelectorAll('.count-btn');
+  act(() => { symBCounts[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+  await act(async () => { await sleep(100); });
+  check('对称会话中改规则 → 代号 B03/S23', (document.querySelector('.rule-code-display')?.textContent ?? '').includes('B03/S23'));
+  const symLabelRule = document.querySelector('.sym-panel .scrubber-label')?.textContent ?? '';
+  check('改规则后商游标重开为 0/0', /商游标 第\s*0\s*\/\s*0/.test(symLabelRule), symLabelRule);
+  check('改规则后对称证明复用 R 仍为 8', symStatValue('全平移轨道代表 R') === '8', symStatValue('全平移轨道代表 R'));
+  // 第二次点击前重新查询（改规则会重渲染 LeftPanel）。
+  const symBRow2 = document.querySelectorAll('.count-toggle-row')[0];
+  const symBCounts2 = symBRow2.querySelectorAll('.count-btn');
+  act(() => { symBCounts2[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+  await act(async () => { await sleep(100); });
+  check('再次切换规则回到 B3/S23', (document.querySelector('.rule-code-display')?.textContent ?? '').includes('B3/S23'), document.querySelector('.rule-code-display')?.textContent);
+  check('规则回切后商仍为 R=8 且游标 0', symStatValue('全平移轨道代表 R') === '8' && /商游标 第\s*0\s*\/\s*0/.test(document.querySelector('.sym-panel .scrubber-label')?.textContent ?? ''));
+
+  // 11c) 轨道着色模式切换高亮
+  click(buttonByText('轨道着色'));
+  await act(async () => { await sleep(40); });
+  const orbitModeBtn = [...document.querySelectorAll('.sym-mode-btn')].find((b) => (b.textContent ?? '').includes('轨道着色'));
+  check('轨道着色按钮激活', !!orbitModeBtn && orbitModeBtn.classList.contains('btn-primary'));
+  click(buttonByText('完整画布'));
+  await act(async () => { await sleep(40); });
+
+  // 11d) 输入代表 id 定位 → 八邻表 8 行且权重合计 8
+  const repInput = document.querySelector('.sym-rep-locate input.input') as HTMLInputElement;
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(repInput, '0');
+    repInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  click(buttonByText('定位'));
+  await act(async () => { await sleep(40); });
+  check('代表八邻表渲染 8 个槽行', document.querySelectorAll('.sym-panel .sym-neighbor-table tbody tr').length === 8,
+    `rows=${document.querySelectorAll('.sym-panel .sym-neighbor-table tbody tr').length}`);
+  check('权重行声明不去重合计 8', (document.querySelector('.sym-panel .sym-weight-line')?.textContent ?? '').includes('八邻活计数 n ='));
+
+  // 11e) 画布点选 (32,32)（斜线上 residue 0 轨道 → 代表 #0）
+  click(buttonByText('画布点选代表'));
+  await act(async () => { await sleep(40); });
+  check('点选模式已开启（按钮文案变化）', (document.querySelector('.sym-panel')?.textContent ?? '').includes('点选模式中'));
+  const symCanvas = document.querySelector('canvas.pixel-canvas') as HTMLCanvasElement;
+  const symPointerOpts = { bubbles: true, cancelable: true, clientX: 32, clientY: 32, button: 0, pointerId: 2, pointerType: 'mouse' };
+  await act(async () => {
+    symCanvas.dispatchEvent(new window.MouseEvent('pointerdown', symPointerOpts as MouseEventInit));
+    symCanvas.dispatchEvent(new window.MouseEvent('pointerup', symPointerOpts as MouseEventInit));
+    await sleep(80);
+  });
+  check('画布点选后选中代表 #0', (document.querySelector('.sym-panel .sym-rep-head')?.textContent ?? '').includes('代表 #0'),
+    document.querySelector('.sym-panel .sym-rep-head')?.textContent ?? '');
+  check('点选后退出点选模式', !(document.querySelector('.sym-panel')?.textContent ?? '').includes('点选模式中'));
+
+  // 11f) 面板内运行独立对称检查器 → 7 子项全过
+  click(buttonByText('运行 7 项对称独立核查'));
+  let symCheckItems = 0;
+  let symCheckFail = 0;
+  for (let i = 0; i < 80; i++) {
+    await sleep(250);
+    symCheckItems = document.querySelectorAll('.sym-check-list .check-item').length;
+    symCheckFail = document.querySelectorAll('.sym-check-list .check-fail').length;
+    if (symCheckItems >= 7) break;
+  }
+  check('对称面板检查器渲染 7 项', symCheckItems === 7, `items=${symCheckItems}`);
+  check('对称面板检查器全部通过', symCheckFail === 0,
+    `fail=${symCheckFail}; ${[...document.querySelectorAll('.sym-check-list .check-fail .check-name')].map((e) => e.textContent).join('; ')}`);
+
+  // 11g) 批量运行到 120 代（输入目标代数 → 按钮文案 → 轮询游标）
+  const bulkInput = document.querySelector('.sym-bulk-row input.input') as HTMLInputElement;
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    setter.call(bulkInput, '120');
+    bulkInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  await act(async () => { await sleep(40); });
+  click(buttonByText('运行到第 120 代'));
+  let symBulkLabel = '';
+  for (let i = 0; i < 60; i++) {
+    await sleep(200);
+    symBulkLabel = document.querySelector('.sym-panel .scrubber-label')?.textContent ?? '';
+    if (/商游标 第\s*120\s*\/\s*120/.test(symBulkLabel)) break;
+  }
+  check('批量运行到达第 120 代', /商游标 第\s*120\s*\/\s*120/.test(symBulkLabel), symBulkLabel);
+
+  // 11h) 导出对称 JSON → toast
+  click(buttonByText('导出对称 JSON'));
+  await act(async () => { await sleep(120); });
+  check('对称 JSON 导出成功提示', (document.body.textContent ?? '').includes('已导出对称 JSON'));
+
+  // 11i) 单格修改 (32,32) 破坏平铺 → 新分支重建为全域代表 R=4096，运行列表 +1
+  const runItemsBeforeBreak = document.querySelectorAll('.run-item').length;
+  click(buttonByText('仅翻转选中格（破坏平铺）'));
+  await act(async () => { await sleep(160); });
+  check('单格破坏后商代表回到全域 4096', symStatValue('全平移轨道代表 R').replace(/,/g, '') === '4096', symStatValue('全平移轨道代表 R'));
+  check('单格修改生成新运行分支（列表 +1）', document.querySelectorAll('.run-item').length === runItemsBeforeBreak + 1,
+    `before=${runItemsBeforeBreak} after=${document.querySelectorAll('.run-item').length}`);
+  check('面板/提示说明旧商已按新初态重建', (document.body.textContent ?? '').includes('按新初态重建'));
+
+  // 11j) 边界改非环面 → 对称压缩撤资格（会话丢弃、红色提示）；面板按钮切回环面 → 重新建商。
+  click(buttonByText('固定域外 0'));
+  await act(async () => { await sleep(120); });
+  check('切到固定边界后对称资格撤销', (document.querySelector('.sym-panel')?.textContent ?? '').includes('撤资格'),
+    (document.querySelector('.sym-panel')?.textContent ?? '').slice(0, 160));
+  check('撤资格后对称会话统计卸载', !document.querySelector('.sym-panel .sym-stat-grid'));
+  click(buttonByText('切换到'));
+  await act(async () => { await sleep(160); });
+  check('面板切回环面后重新建商（破坏图 R=4096）', symStatValue('全平移轨道代表 R').replace(/,/g, '') === '4096',
+    symStatValue('全平移轨道代表 R'));
+  check('切回环面后状态徽章不再是撤资格', !(document.querySelector('.sym-panel .badge')?.textContent ?? '').includes('撤资格'));
 
   // 控制台不应有 React 渲染崩溃类错误（允许 act/Not implemented 噪声）。
   const fatal = smokeErrors.filter((e) => /React will try to recreate|Uncaught|Cannot read|is not a function|TypeError|Error:/.test(e) && !e.includes('Not implemented'));
